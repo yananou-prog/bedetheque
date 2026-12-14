@@ -217,7 +217,10 @@ const tomeLbl = b => b.serie ? b.serie + (b.tome ? " · T." + b.tome : "") : "";
 const sortKey = b => [(b.serie || b.titre || "").toLowerCase(), Number(b.tome) || 0, (b.titre||"").toLowerCase()];
 const cmp = (a,b) => { const x = sortKey(a), y = sortKey(b); return x[0].localeCompare(y[0], "fr", {numeric:true}) || x[1]-y[1] || x[2].localeCompare(y[2], "fr"); };
 const mem = id => members.find(m => m.id === id);
-const mname = id => mem(id)?.nom || "?";
+// Un emprunteur hors des potes est noté "ext:Prénom" dans chez / historique.
+const isExt = id => typeof id === "string" && id.startsWith("ext:");
+const mname = id => isExt(id) ? id.slice(4) : (mem(id)?.nom || "?");
+const extNames = () => [...new Set(books.flatMap(b => [b.chez, ...(b.historique || []).map(h => h.a)]).filter(isExt).map(id => id.slice(4)))].sort((a,b) => a.localeCompare(b, "fr"));
 const mcolor = id => mem(id)?.couleur || "#888";
 
 function toast(msg){ const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2400); }
@@ -355,7 +358,7 @@ function renderTabs(){
 }
 
 function match(b){ if (!query) return true; const q = query.toLowerCase();
-  return [b.titre, b.serie, b.auteur, String(b.annee||""), b.ean].some(v => (v||"").toLowerCase().includes(q)); }
+  return [b.titre, b.serie, b.auteur, String(b.annee||""), b.ean, b.chez ? mname(b.chez) : ""].some(v => (v||"").toLowerCase().includes(q)); }
 
 function renderMain(){
   const main = $("#main");
@@ -721,9 +724,10 @@ function showBook(id){
     ${writable ? (b.chez
       ? `<div class="actions" style="justify-content:flex-start"><button class="btn blue" id="ret">C'est rendu</button></div>`
       : `<form id="lend" class="two" style="align-items:end">
-          <div class="field"><label for="lt">Prêter à</label><select id="lt">${others.map(m => `<option value="${m.id}">${esc(m.nom)}</option>`).join("")}</select></div>
+          <div class="field"><label for="lt">Prêter à</label><select id="lt">${others.map(m => `<option value="${m.id}">${esc(m.nom)}</option>`).join("")}${extNames().map(x => `<option value="ext:${esc(x)}">${esc(x)}</option>`).join("")}<option value="__new"${others.length || extNames().length ? "" : " selected"}>Quelqu'un d'autre…</option></select></div>
           <div class="field"><label for="ld">Le</label><input type="date" id="ld" value="${today()}" max="${today()}"></div>
-          <button class="btn blue" type="submit" style="grid-column:1/-1" ${others.length ? "" : "disabled"}>Prêter l'album</button></form>`) : ""}
+          <div class="field" id="lnw" style="grid-column:1/-1"${others.length || extNames().length ? " hidden" : ""}><label for="ln">Son nom</label><input id="ln" maxlength="40" placeholder="Ex. : Martine, le voisin…" autocomplete="off"></div>
+          <button class="btn blue" type="submit" style="grid-column:1/-1">Prêter l'album</button></form>`) : ""}
     ${hist.length ? `<div><div class="field"><label>Derniers prêts</label></div><ul class="hist">${hist.map(h => `<li>${esc(mname(h.a))} : du ${fmtDate(h.du)} au ${fmtDate(h.au)}</li>`).join("")}</ul></div>` : ""}
     ${reviewsBox(b)}
     <div id="cf"></div>
@@ -746,8 +750,14 @@ function showBook(id){
         const h = [...(b.historique || []), {a: b.chez, du: b.depuis, au: today()}].slice(-20);
         try { await db.doc("livres/" + b.id).update({chez: null, depuis: null, historique: h}); toast("Retour à la maison"); showBook(b.id); } catch(e){ fail(e); }
       });
+      $("#lt")?.addEventListener("change", () => { const nw = $("#lt").value === "__new"; $("#lnw").hidden = !nw; if (nw) $("#ln").focus(); });
       $("#lend")?.addEventListener("submit", async e => { e.preventDefault();
-        const to = $("#lt").value, d = $("#ld").value || today();
+        let to = $("#lt").value; const d = $("#ld").value || today();
+        if (to === "__new"){ const nom = $("#ln").value.trim().replace(/\s+/g, " ");
+          if (!nom) { $("#ln").focus(); return toast("Écris le nom de la personne à qui tu prêtes l'album."); }
+          const m = members.find(x => sKey(x.nom) === sKey(nom)), x = extNames().find(x => sKey(x) === sKey(nom));
+          to = m ? m.id : "ext:" + (x || nom); }
+        if (to === b.proprio) return toast("C'est déjà sa bibliothèque.");
         try { await db.doc("livres/" + b.id).update({chez: to, depuis: d}); toast("Prêté à " + mname(to)); showBook(b.id); } catch(err){ fail(err); } });
     });
 }
